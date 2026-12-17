@@ -149,16 +149,20 @@ function sshninaeod() {
     _sshCommander eod mutualise-dev-db42 "nina-${branchName:l}" actual-dev
 }
 
+function _startShoot() {
+    SSH_ASKPASS=$HOME/dotfiles/bin/oslogin-askpass SSH_ASKPASS_REQUIRE=force sshoot start $1
+}
+
 function runshootdev() {
-    sshoot start actual-dev
+    _startShoot actual-dev
 }
 
 function runshootpp() {
-    sshoot start actual-preprod
+    _startShoot actual-preprod
 }
 
 function runshootprod() {
-    sshoot start actual-prod
+    _startShoot actual-prod
 }
 
 alias sshootdev=runshootdev
@@ -169,7 +173,7 @@ function _ensureShoot() {
     local profile=$1
     if ! sshoot is-running $profile >/dev/null 2>&1; then
         comment "starting shoot ${profile} ..."
-        sshoot start $profile
+        _startShoot $profile
     fi
 }
 
@@ -200,7 +204,7 @@ function _sshCommander() {
     if ! _waitForApiServer; then
         warning "tunnel ${profile} injoignable, redémarrage du shoot ..."
         sshoot stop $profile >/dev/null 2>&1
-        sshoot start $profile || return 1
+        _startShoot $profile || return 1
         if ! _waitForApiServer 3; then
             error "API server toujours injoignable via ${profile}"
             return 1

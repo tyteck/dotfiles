@@ -153,16 +153,21 @@ function _startShoot() {
     SSH_ASKPASS=$HOME/dotfiles/bin/oslogin-askpass SSH_ASKPASS_REQUIRE=force sshoot start $1
 }
 
+function _restartShoot() {
+    sshoot stop $1 >/dev/null 2>&1
+    _startShoot $1
+}
+
 function runshootdev() {
-    _startShoot actual-dev
+    _restartShoot actual-dev
 }
 
 function runshootpp() {
-    _startShoot actual-preprod
+    _restartShoot actual-preprod
 }
 
 function runshootprod() {
-    _startShoot actual-prod
+    _restartShoot actual-prod
 }
 
 alias sshootdev=runshootdev

@@ -1,81 +1,68 @@
 #!/bin/bash
 # Maintainer : frederick tyteca <frederick@tyteca.net>
 # This script's only goal is to prepare my dev environment
-# It is copying some bash configuration files
-# - .bashrc
-# - .bash_aliases
+# It replaces some configuration files with symlinks to this repository :
+# - .zshrc
 # - .vimrc
-# - settings.json (VS Code)
-# and some configuration file for VScode as well.
+# - .gitconfig
+# - terminator
+# - docker config.json
 #
-SCRIPT_DIR=$(dirname ${0})
-SCRIPT_NAME=$(basename ${0})
-
+# bash is only used until zsh is installed, so its files are left untouched.
 #
-# Default values
-#
-TRUE=0
-FALSE=1
-VERBOSE=${FALSE}
-INFO=0
-WARNING=1
-ERROR=2
+VERBOSE=false
 
-if [ -f .bash_functions ]; then
-    . .bash_functions
-fi
+usage() {
+    echo "Usage: $(basename "$0") [-v|--verbose] [-h|--help]"
+    echo "Replace configuration files in \$HOME with symlinks to ~/dotfiles."
+    echo "Existing files are kept with a .bak suffix."
+}
 
-function backup() {
+verbose() {
+    if [ "$VERBOSE" = true ]; then
+        echo "$*"
+    fi
+}
+
+error() {
+    echo "ERROR: $*" >&2
+}
+
+backup() {
     local itemToBackup=$1
     local backupItem="${itemToBackup}.bak"
-    verbose "backuping item ${itemToBackup} => ${backupItem}"
-    mv $itemToBackup $backupItem
-    if [ $? != 0 ]; then
-        error "Backup from ${itemToBackup} to ${backupItem} has failed"
-        return 1
+    # never overwrite a previous backup
+    if [ -e "$backupItem" ] || [ -L "$backupItem" ]; then
+        backupItem="${itemToBackup}.$(date +%Y%m%d%H%M%S).bak"
     fi
-    return 0
+    verbose "Backing up ${itemToBackup} => ${backupItem}"
+    mv -T "$itemToBackup" "$backupItem"
 }
 
-function removeExistingFile() {
-    local fileToRemove=$1
-    local fileToRemoveType=""
-    if [ ! -f $fileToRemove ]; then
-        return 0
-    fi
-    if [ -L $fileToRemove ]; then
-        fileToRemoveType="symlink"
-    else
-        fileToRemoveType="file"
-    fi
-    verbose "Removing ${fileToRemoveType} ${fileToRemove}"
-    unlink $fileToRemove
-    if [ $? != 0 ]; then
-        error "Removing ${fileToRemove} has failed"
-        return 1
-    fi
-    return 0
-}
+#
+# Getting params
+#
+while [ $# -gt 0 ]; do
+    case $1 in
+    '-?' | '-h' | '--help')
+        usage
+        exit 0
+        ;;
+    '-v' | '--verbose')
+        VERBOSE=true
+        ;;
+    *)
+        error "Unknown option $1"
+        usage >&2
+        exit 1
+        ;;
+    esac
+    shift
+done
 
-waitForUser() {
-    message=$1
-    while true; do
-        read -p "$message" yesOrNo
-        case $yesOrNo in
-        [Yy]*)
-            break
-            ;;
-        [Nn]*)
-            exit
-            ;;
-        *) echo "Please answer yes or no." ;;
-        esac
-    done
-}
-
-if [ -z $HOME ]; then
+if [ -z "$HOME" ]; then
     error "Environment variable HOME not set, I prefer to stop !"
-    return 1
+    exit 1
 fi
 
 #
@@ -85,60 +72,49 @@ dotfiles="$HOME/dotfiles"
 declare -A itemsToReplace
 itemsToReplace["$HOME/.config/terminator"]="$dotfiles/terminator"
 itemsToReplace["$HOME/.docker/config.json"]="$dotfiles/docker/config.json"
-itemsToReplace["$HOME/.bashrc"]="$dotfiles/.bashrc"
-itemsToReplace["$HOME/.bash_aliases"]="$dotfiles/.bash_aliases"
 itemsToReplace["$HOME/.vimrc"]="$dotfiles/.vimrc"
 itemsToReplace["$HOME/.zshrc"]="$dotfiles/.zshrc"
 itemsToReplace["$HOME/.gitconfig"]="$dotfiles/.gitconfig"
 
-#
-# Getting params
-#
-while [ $# -gt 0 ]; do
-    case $1 in
-    '-?' | '-h' | '--help')
-        usage
-        ;;
-    '-v' | '--verbose')
-        VERBOSE=${TRUE}
-        ;;
-    esac
-    shift
-done
-
+exitCode=0
 for itemToReplace in "${!itemsToReplace[@]}"; do
     #
     # itemToReplace = the original item
     # targetItem = the item in the git dotfiles
     #
     targetItem=${itemsToReplace[$itemToReplace]}
-    verbose "${itemToReplace} --- ${targetItem}"
-    if [ -d ${itemToReplace} ]; then
-        backup ${itemToReplace}
-    elif [ -L ${itemToReplace} ]; then
-        verbose "$itemToReplace is already one symlink."
-        continue
-    elif [ -f ${itemToReplace} ]; then
-        backup ${itemToReplace}
-    fi
 
-    #
-    # if itemToReplace folder does not exist => skip
-    #
-    if [ ! -d $(dirname $itemToReplace) ]; then
-        verbose "$(dirname $itemToReplace) does not exist."
+    if [ ! -e "$targetItem" ]; then
+        error "${targetItem} does not exist, skipping ${itemToReplace}."
+        exitCode=1
         continue
     fi
 
-    #
-    # creating symlink
-    #
+    if [ -L "$itemToReplace" ] && [ "$(readlink "$itemToReplace")" = "$targetItem" ]; then
+        verbose "${itemToReplace} is already linked."
+        continue
+    fi
+
+    if ! mkdir -p "$(dirname "$itemToReplace")"; then
+        error "Creating folder $(dirname "$itemToReplace") has failed."
+        exitCode=1
+        continue
+    fi
+
+    # -L is needed too : -e is false for a broken symlink
+    if [ -e "$itemToReplace" ] || [ -L "$itemToReplace" ]; then
+        if ! backup "$itemToReplace"; then
+            error "Backup of ${itemToReplace} has failed, skipping it."
+            exitCode=1
+            continue
+        fi
+    fi
+
     echo "Creating symlink ${itemToReplace} => ${targetItem}"
-    ln -s ${targetItem} ${itemToReplace}
-    if [ $? != 0 ]; then
+    if ! ln -s "$targetItem" "$itemToReplace"; then
         error "Creating symlink ${itemToReplace} => ${targetItem} has failed."
-        return 1
+        exitCode=1
     fi
 done
 
-exit 0
+exit $exitCode

@@ -7,9 +7,10 @@ server/machine
 
 ## Installation 
 ```
-./dotfiles/install.sh
+~/dotfiles/bin/install-dotfiles.sh
 ```
-Should install .bashrc, .bash_aliases and .vimrc (at the moment)
+Links .zshrc, .vimrc, .gitconfig, terminator and docker config to this repository.
+Existing files are kept with a `.bak` suffix. bash files are not managed (zsh only).
 
 ## VSCode settings
 VSCode is a great ide, but sharing same conf from all places is much greater :).

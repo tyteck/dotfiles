@@ -14,6 +14,7 @@
 #   slack-watch --channels      liste tes canaux Slack pour remplir la config
 #   slack-watch --reset         repositionne le curseur à maintenant
 #   slack-watch --force         ignore la fenêtre horaire
+#   slack-watch --presence      releve de presence (cron, toutes les minutes)
 #
 # Config  : ~/.config/slack-watch/config.json  +  prompt.md
 # État    : ~/.local/state/slack-watch/
@@ -79,6 +80,7 @@ LAST_F="$STATE_DIR/last.json"
 THREADS_F="$STATE_DIR/threads.json"
 RAW_F="$STATE_DIR/last-raw.json"
 LOCK_F="$STATE_DIR/lock"
+PRESENCE_F="$STATE_DIR/presence.log"
 
 SOUND="/usr/share/sounds/freedesktop/stereo/message-new-instant.oga"
 [ -f "$SOUND" ] || SOUND="/usr/share/sounds/freedesktop/stereo/dialog-information.oga"
@@ -103,6 +105,7 @@ while [ $# -gt 0 ]; do
     --force)    FORCE=1 ;;
     --last)     MODE="last" ;;
     --channels) MODE="channels" ;;
+    --presence) MODE="presence" ;;
     --reset)    MODE="reset" ;;
     --since)    shift; SINCE_OVERRIDE="${1:-}" ;;
     --since=*)  SINCE_OVERRIDE="${1#*=}" ;;
@@ -288,6 +291,24 @@ run_claude() { # prompt -> JSON brut de claude sur stdout
 
 # ------------------------------------------------------- modes non-collectants
 case "$MODE" in
+  presence)
+    # Une ligne par minute : « <maintenant> <derniere saisie clavier/souris> <ecran
+    # verrouille 0|1> <Slack desktop lance 0|1> ». Sert a taire les messages Slack que
+    # j'ai vus (actif au PC juste apres leur arrivee), voir skip_if_seen.
+    idle=$(gdbus call --session --dest org.gnome.Mutter.IdleMonitor \
+      --object-path /org/gnome/Mutter/IdleMonitor/Core \
+      --method org.gnome.Mutter.IdleMonitor.GetIdletime 2>/dev/null | grep -oE '[0-9]+' | tail -1)
+    [ -n "$idle" ] || exit 0
+    locked=0
+    gdbus call --session --dest org.gnome.ScreenSaver --object-path /org/gnome/ScreenSaver \
+      --method org.gnome.ScreenSaver.GetActive 2>/dev/null | grep -q true && locked=1
+    slack=0; pgrep -u "$USER" -x slack >/dev/null 2>&1 && slack=1
+    t=$(now)
+    echo "$t $(( t - idle / 1000 )) $locked $slack" >> "$PRESENCE_F"
+    if [ "$(wc -l < "$PRESENCE_F")" -gt 3000 ]; then
+      tail -n 1500 "$PRESENCE_F" > "$PRESENCE_F.tmp" && mv "$PRESENCE_F.tmp" "$PRESENCE_F"
+    fi
+    exit 0 ;;
   reset)
     now > "$CURSOR_F"; log "curseur repositionné à $(date '+%F %T')"; exit 0 ;;
   last)
@@ -569,10 +590,10 @@ for attempt in 1 2; do
 done
 
 # ------------------------------------------------- extraction / dedup / rendu
-NOTIF=$(python3 - "$RAW_F" "$SEEN_F" "$FEED_F" "$LAST_F" "$THREADS_F" "$CONFIG" "$SINCE" "$DRY" "$TICK_START" <<'PY'
+NOTIF=$(python3 - "$RAW_F" "$SEEN_F" "$FEED_F" "$LAST_F" "$THREADS_F" "$CONFIG" "$SINCE" "$DRY" "$TICK_START" "$PRESENCE_F" <<'PY'
 import json, re, sys, pathlib, os
 
-raw_f, seen_f, feed_f, last_f, threads_f, cfg_f, since, dry, tick_start = sys.argv[1:10]
+raw_f, seen_f, feed_f, last_f, threads_f, cfg_f, since, dry, tick_start, presence_f = sys.argv[1:11]
 since, dry, tick_start = int(since), int(dry), int(tick_start)
 cfg = json.load(open(cfg_f))
 
@@ -724,6 +745,32 @@ lag  = int(cfg.get("search_lag_seconds", 180))
 hold = min(int(cfg.get("hold_young_seconds", 90)), max(lag - 30, 0))
 held = 0
 
+# « Deja vu » : Slack desktop m'a deja notifie un message si j'etais au PC quand il est
+# arrive. Le connecteur ne donne pas le statut lu/non lu ; on s'appuie donc sur le
+# releve de presence (--presence, toutes les minutes). Vu = un releve dans les
+# `within_seconds` qui suivent le message montre une saisie posterieure au message,
+# ecran deverrouille et Slack lance. Faute de releve (sampler arrete), on notifie.
+seen_cfg = cfg.get("skip_if_seen") or {}
+within   = int(seen_cfg.get("within_seconds", 300))
+samples  = []
+if seen_cfg.get("enabled"):
+    try:
+        for l in open(presence_f):
+            f = l.split()
+            if len(f) == 4:
+                samples.append(tuple(int(x) for x in f))
+    except Exception:
+        samples = []
+
+def seen_state(ts):
+    """'seen', 'missed' ou 'wait' (fenetre pas encore ecoulee)."""
+    win = [s for s in samples if ts < s[0] <= ts + within]
+    if any(s[1] > ts and not s[2] and s[3] for s in win):
+        return "seen"
+    if not samples or samples[-1][0] < ts:
+        return "missed"
+    return "wait" if tick_start < ts + within else "missed"
+
 fresh = []
 for e in events:
     if not isinstance(e, dict):
@@ -753,10 +800,17 @@ for e in events:
         continue
     if any(p and p in excerpt.lower() for p in ign_p):
         continue
+    if samples and e.get("kind") != "mail":
+        st = seen_state(ts)
+        if st == "wait":
+            held += 1
+            continue
+        if st == "seen":
+            e["skipped"] = "vu (actif au PC)"
     e["id"], e["ts"] = eid, ts
     # Marque, pas jete : l'evenement part quand meme dans le feed et dans seen.txt,
     # pour garder la trace (et pour ne pas etre re-evalue a chaque tick).
-    reason = handled_reason(e, ts, eid)
+    reason = e.get("skipped") or handled_reason(e, ts, eid)
     if reason:
         e["skipped"] = reason
     fresh.append(e)
@@ -947,5 +1001,13 @@ fi
 # Aucun risque de doublon, seen.txt dedoublonne sur (channel_id, ts) complet.
 LAG=$(jq -r '.search_lag_seconds // 180' "$CONFIG" 2>/dev/null)
 case "$LAG" in ''|*[!0-9]*) LAG=180 ;; esac
+# Un message en attente du releve de presence (skip_if_seen) peut avoir jusqu'a
+# within_seconds : le curseur doit reculer d'au moins autant, sinon il sort de la
+# fenetre du tick suivant et il est perdu.
+if [ "$(jq -r '.skip_if_seen.enabled // false' "$CONFIG" 2>/dev/null)" = "true" ]; then
+  WITHIN=$(jq -r '.skip_if_seen.within_seconds // 300' "$CONFIG" 2>/dev/null)
+  case "$WITHIN" in ''|*[!0-9]*) WITHIN=300 ;; esac
+  [ $(( WITHIN + 60 )) -gt "$LAG" ] && LAG=$(( WITHIN + 60 ))
+fi
 echo "$(( TICK_START - LAG ))" > "$CURSOR_F"
 exit 0

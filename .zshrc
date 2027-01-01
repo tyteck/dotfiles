@@ -164,7 +164,27 @@ claude() {
     else command claude "$@"
     fi
 }
-gilbert() { CLAUDE_CONFIG_DIR=$HOME/.claude-perso command claude "$@"; }
+# Synchro des conversations : une ligne "dossier dossier_sur_minipc" par projet dans ~/.config/claude-sync
+_conv_sync() {  # pull | push
+    local conf=$HOME/.config/claude-sync remote here
+    [[ -r $conf ]] || return 0
+    remote=$(awk -v d="$PWD" '$1 == d { print $2; exit }' "$conf")
+    [[ -n $remote ]] || return 0
+    here=$HOME/.claude-perso/projects/${PWD//[^a-zA-Z0-9]/-}/
+    local -a cmd=(rsync -rtu --chmod=D700,F600 --backup --suffix=.bak '--exclude=*.bak' -e 'ssh -o ConnectTimeout=3')
+    mkdir -p "$here"
+    if [[ $1 == pull ]]; then command $cmd "minipc:$remote/" "$here"
+    else command $cmd "$here" "minipc:$remote/"
+    fi || echo "⚠ synchro des conversations ($1) échouée" >&2
+}
+gilbert() {
+    local rc
+    _conv_sync pull
+    CLAUDE_CONFIG_DIR=$HOME/.claude-perso command claude "$@"
+    rc=$?
+    _conv_sync push
+    return $rc
+}
 gr() { gilbert --resume "$@"; }
 claude-pro() { env -u CLAUDE_CONFIG_DIR claude "$@"; }
 

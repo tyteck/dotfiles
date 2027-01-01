@@ -690,3 +690,15 @@ function kube() {
     kubectl exec -it -n "$namespace" commander -- bash -c "source /root/.fredt_aliases && bash"
     return 0
 }
+
+# Signature AMO de l'extension fresh-bridge (clés dans ~/.config/amo/keys.env, hors dépôt)
+alias fresh-sign='(cd ~/Projects/fresh-bridge && source ~/.config/amo/keys.env && npx web-ext sign --channel=unlisted --source-dir=extension --artifacts-dir=web-ext-artifacts)'
+
+# Lance Claude Code sur la skill /support (args : capture, URL ou numéro du ticket)
+# --force : ne pas attendre les 10 à 25 minutes après le dernier ticket résolu
+sup() {
+  local -a args=("${(@)argv:#--force}")
+  cd ~/Projects/support || return
+  (( ${#args} < $# )) || fresh attendre || return
+  claude "/support ${args[*]}"
+}

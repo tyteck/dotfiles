@@ -7,11 +7,11 @@
 #
 git clone https://github.com/VundleVim/Vundle.vim.git ~/.vim/bundle/Vundle.vim
 if [ "$?" != 0 ]; then
-    echo 'Installing zsh has failed.'
+    echo 'Installing vundle has failed.'
     exit 1
 fi
 
 #
 # run plugin install
 #
-vim -c ':PluginInstall'
+vim +PluginInstall +qall

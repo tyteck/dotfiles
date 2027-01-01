@@ -6,4 +6,4 @@
 #
 wget -O /tmp/vscode_latest.deb https://go.microsoft.com/fwlink/?LinkID=760868
 
-sudo dpkg -i /tmp/vscode_latest.deb
+sudo apt install -y /tmp/vscode_latest.deb

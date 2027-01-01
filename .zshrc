@@ -190,7 +190,13 @@ claude-pro() { env -u CLAUDE_CONFIG_DIR claude "$@"; }
 
 # Signature AMO de l'extension Shotbox (clés dans ~/.config/amo/keys.env, hors dépôt)
 alias shotbox-sign='cd ~/Personal/firefox/shotbox && source ~/.config/amo/keys.env && npx web-ext sign --channel=unlisted'
-alias epice-sign='(cd ~/Projects/epice && source ~/.config/amo/keys.env && npx web-ext sign --channel=unlisted --source-dir=extension --artifacts-dir=data/firefox --ignore-files "test/**" package.json)'
+alias fresh-sign='(cd ~/Projects/fresh-bridge && source ~/.config/amo/keys.env && npx web-ext sign --channel=unlisted --source-dir=extension --artifacts-dir=web-ext-artifacts)'
 
 # Lance Claude Code sur la skill /support (args : capture, URL ou numéro du ticket)
-sup() { cd ~/Projects/support && claude "/support $*"; }
+# --force : ne pas attendre les 10 à 25 minutes après le dernier ticket résolu
+sup() {
+  local -a args=("${(@)argv:#--force}")
+  cd ~/Projects/support || return
+  (( ${#args} < $# )) || fresh attendre || return
+  claude "/support ${args[*]}"
+}
